@@ -248,7 +248,7 @@ fun CameraPreview(
     DisposableEffect(Unit) {
         controller.setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.IMAGE_ANALYSIS)
         // 一维条码需要更细的像素，默认 640×480 远距离常常解不出来
-        runCatching { controller.setImageAnalysisTargetSize(Size(1280, 720)) }
+        runCatching { controller.setImageAnalysisTargetSize(CameraController.OutputSize(Size(1280, 720))) }
         val analyzer = BarcodeAnalyzer({ gate.value }, { roiState.value }, { value, format ->
             callback.value(value, format)
         })
