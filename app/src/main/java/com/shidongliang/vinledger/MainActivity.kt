@@ -176,7 +176,7 @@ fun AppRoot() {
 
 // MARK: - 扫码页
 
-private data class PendingScan(val recordId: String, val content: String)
+private data class PendingScan(val recordId: String, val content: String, val format: String)
 
 private const val FRAME_WIDTH_DP = 300f
 private const val FRAME_HEIGHT_DP = 170f
@@ -259,7 +259,7 @@ fun ScanScreen(onChanged: () -> Unit) {
                 val record = Store.add(normalized, "相机", format, null)
                 copyToClipboard(context, normalized)
                 scanning = false
-                pending = PendingScan(record.id, normalized)
+                pending = PendingScan(record.id, normalized, format)
                 lastVin = normalized
                 pendingPhoto = null
                 if (SettingsStore.autoPhoto) captureTick += 1
@@ -270,7 +270,7 @@ fun ScanScreen(onChanged: () -> Unit) {
 
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                "把条形码 / 车架号放进框内",
+                "把二维码 / 条形码 / 车架号放进框内",
                 color = Color.White.copy(alpha = 0.85f),
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 20.dp)
@@ -307,7 +307,13 @@ fun ScanScreen(onChanged: () -> Unit) {
                     scanning = true
                 },
                 title = {
-                    Text(if (VinUtil.vinFrom(current.content) != null) "识别到车架号" else "识别到扫码内容")
+                    Text(
+                        when {
+                            VinUtil.vinFrom(current.content) != null -> "识别到车架号"
+                            current.format.isNotBlank() -> "识别到 ${current.format}"
+                            else -> "识别到扫码内容"
+                        }
+                    )
                 },
                 text = {
                     Text(current.content, fontFamily = FontFamily.Monospace, fontSize = 15.sp)
@@ -365,7 +371,8 @@ private fun scanAlbum(context: Context, uris: List<android.net.Uri>): Pair<Int, 
         latch.await(3, TimeUnit.SECONDS)
 
         val hit = found.firstOrNull { !it.rawValue.isNullOrEmpty() } ?: return@forEach
-        val normalized = VinUtil.vinFrom(hit.rawValue.orEmpty()) ?: hit.rawValue.orEmpty()
+        val rawText = BarcodeAnalyzer.contentOf(hit)
+        val normalized = VinUtil.vinFrom(rawText) ?: rawText
         if (normalized.isBlank() || Store.hasAny(normalized)) return@forEach
         Store.add(normalized, "相册", BarcodeAnalyzer.formatName(hit.format), null)
         last = normalized
