@@ -8,8 +8,6 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
-import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
@@ -250,18 +248,7 @@ fun CameraPreview(
     DisposableEffect(Unit) {
         controller.setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.IMAGE_ANALYSIS)
         // 一维条码需要更细的像素，默认 640×480 远距离常常解不出来
-        runCatching {
-            controller.setImageAnalysisResolutionSelector(
-                ResolutionSelector.Builder()
-                    .setResolutionStrategy(
-                        ResolutionStrategy(
-                            Size(1280, 720),
-                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
-                        )
-                    )
-                    .build()
-            )
-        }
+        runCatching { controller.setImageAnalysisTargetSize(Size(1280, 720)) }
         val analyzer = BarcodeAnalyzer({ gate.value }, { roiState.value }, { value, format ->
             callback.value(value, format)
         })
