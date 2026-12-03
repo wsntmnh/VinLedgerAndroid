@@ -197,6 +197,8 @@ fun ScanScreen(onChanged: () -> Unit) {
     // 拍照识别车架号：按住快门拍一张，走 OCR
     var ocrRequested by remember { mutableStateOf(false) }
     var ocrBusy by remember { mutableStateOf(false) }
+    // 没认出来时的兜底：手动输入 / 重拍
+    var ocrFallback by remember { mutableStateOf<OcrFallback?>(null) }
 
     // 相册识别
     val albumLauncher = rememberLauncherForActivityResult(
@@ -286,18 +288,14 @@ fun ScanScreen(onChanged: () -> Unit) {
                     ocrRequested = false
                     scanning = false
                     scope.launch {
-                        val vin = withContext(Dispatchers.IO) { VinOcr.recognizeFile(file) }
+                        val result = withContext(Dispatchers.IO) { VinOcr.recognizeFile(file) }
                         ocrBusy = false
                         scanning = true
+                        val vin = result.vin
                         if (vin != null) {
                             accept(vin, "拍照识别", "拍照", photo = file)
                         } else {
-                            runCatching { file.delete() }
-                            Toast.makeText(
-                                context,
-                                "照片里没找到车架号：让整串字母数字落在画面中间、尽量正对玻璃再拍",
-                                Toast.LENGTH_LONG
-                            ).show()
+                            ocrFallback = OcrFallback(result.rawText, file)
                         }
                     }
                 }
@@ -338,6 +336,60 @@ fun ScanScreen(onChanged: () -> Unit) {
                 TorchButton(torch) { torch = !torch }
             }
             Spacer(Modifier.height(28.dp))
+        }
+
+        val fallback = ocrFallback
+        if (fallback != null) {
+            var manual by remember(fallback) { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = {
+                    ocrFallback = null
+                    fallback.photo?.let { runCatching { it.delete() } }
+                },
+                title = { Text("没认出车架号") },
+                text = {
+                    Column {
+                        Text(
+                            "正对玻璃，让整串字母数字落在画面中间再拍一次；也可以直接粘贴车架号。",
+                            fontSize = 12.sp,
+                            color = Color(0xFF666666)
+                        )
+                        if (fallback.raw.isNotBlank()) {
+                            Text(
+                                "识别到的文字：" + fallback.raw.replace("\n", " ").trim().take(60),
+                                fontSize = 11.sp,
+                                color = Color(0xFF999999),
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = manual,
+                            onValueChange = { manual = it },
+                            label = { Text("车架号") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val vin = VinUtil.vinFrom(manual)
+                        if (vin != null) {
+                            accept(vin, "手动输入", "拍照", photo = fallback.photo)
+                            ocrFallback = null
+                        } else {
+                            Toast.makeText(context, "车架号是 17 位字母数字", Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("确认") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        ocrFallback = null
+                        fallback.photo?.let { runCatching { it.delete() } }
+                    }) { Text("取消") }
+                }
+            )
         }
 
         if (ocrBusy) {
@@ -401,6 +453,8 @@ fun ScanScreen(onChanged: () -> Unit) {
 
 }
 
+private data class OcrFallback(val raw: String, val photo: File?)
+
 /** 相册批量识别，返回（新增条数, 最后一条车架号） */
 private fun scanAlbum(context: Context, uris: List<android.net.Uri>): Pair<Int, String?> {
     val scanner = BarcodeScanning.getClient()
@@ -430,7 +484,7 @@ private fun scanAlbum(context: Context, uris: List<android.net.Uri>): Pair<Int, 
             formatName = BarcodeAnalyzer.formatName(hit.format)
         } else {
             // 没有条码就看是不是车架号铭牌照片
-            rawText = VinOcr.recognize(bitmap) ?: return@forEach
+            rawText = VinOcr.recognize(bitmap).vin ?: return@forEach
             formatName = "拍照识别"
         }
         val normalized = VinUtil.vinFrom(rawText) ?: rawText
@@ -1072,7 +1126,7 @@ fun SettingsScreen(tick: Int, onChanged: () -> Unit) {
 
         Divider(color = Color(0xFF2A2A2A))
         SectionTitle("关于")
-        Text("车架号台账 1.3.1", fontSize = 13.sp)
+        Text("车架号台账 1.3.2", fontSize = 13.sp)
         Text("Kotlin · Jetpack Compose · CameraX · ML Kit", fontSize = 11.sp, color = Color.Gray)
         Spacer(Modifier.height(12.dp))
     }
