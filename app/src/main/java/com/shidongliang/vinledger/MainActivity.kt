@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
@@ -193,6 +194,9 @@ fun ScanScreen(onChanged: () -> Unit) {
     var photoBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showPhoto by remember { mutableStateOf(false) }
     var lastVin by remember { mutableStateOf("") }
+    // 拍照识别车架号：按住快门拍一张，走 OCR
+    var ocrRequested by remember { mutableStateOf(false) }
+    var ocrBusy by remember { mutableStateOf(false) }
 
     // 相册识别
     val albumLauncher = rememberLauncherForActivityResult(
@@ -211,6 +215,25 @@ fun ScanScreen(onChanged: () -> Unit) {
                 Toast.makeText(context, "相册里没有识别到新的码", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    /** 相机 / 拍照 / 相册 共用：查重、入库、弹出方向选择 */
+    fun accept(raw: String, format: String, source: String, photo: File? = null) {
+        if (!scanning || pending != null) return
+        val normalized = VinUtil.vinFrom(raw) ?: raw
+        if (Store.hasRecent(normalized, 5)) {
+            copyToClipboard(context, normalized)
+            Toast.makeText(context, "刚记录过，未重复添加（已复制）", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val record = Store.add(normalized, source, format, null)
+        copyToClipboard(context, normalized)
+        scanning = false
+        pending = PendingScan(record.id, normalized, format)
+        lastVin = normalized
+        pendingPhoto = photo
+        if (photo == null && SettingsStore.autoPhoto) captureTick += 1
+        onChanged()
     }
 
     fun commit(scan: PendingScan, direction: Direction?) {
@@ -248,24 +271,37 @@ fun ScanScreen(onChanged: () -> Unit) {
             captureTick = captureTick,
             boxWidthDp = FRAME_WIDTH_DP,
             boxHeightDp = FRAME_HEIGHT_DP,
-            onResult = { raw, format ->
-                if (!scanning || pending != null) return@CameraPreview
-                val normalized = VinUtil.vinFrom(raw) ?: raw
-                if (Store.hasRecent(normalized, 5)) {
-                    copyToClipboard(context, normalized)
-                    Toast.makeText(context, "刚记录过，未重复添加（已复制）", Toast.LENGTH_SHORT).show()
+            onResult = { raw, format -> accept(raw, format, "相机") },
+            onCapture = { file ->
+                if (file == null) {
+                    ocrRequested = false
+                    ocrBusy = false
                     return@CameraPreview
                 }
-                val record = Store.add(normalized, "相机", format, null)
-                copyToClipboard(context, normalized)
-                scanning = false
-                pending = PendingScan(record.id, normalized, format)
-                lastVin = normalized
-                pendingPhoto = null
-                if (SettingsStore.autoPhoto) captureTick += 1
-                onChanged()
-            },
-            onCapture = { file -> pendingPhoto = file }
+                if (!ocrRequested) {
+                    // 扫码后的自动抓拍：只留作水印底图
+                    pendingPhoto = file
+                } else {
+                    // 手动按快门：认车牌铭牌上的车架号
+                    ocrRequested = false
+                    scanning = false
+                    scope.launch {
+                        val vin = withContext(Dispatchers.IO) { VinOcr.recognizeFile(file) }
+                        ocrBusy = false
+                        scanning = true
+                        if (vin != null) {
+                            accept(vin, "拍照识别", "拍照", photo = file)
+                        } else {
+                            runCatching { file.delete() }
+                            Toast.makeText(
+                                context,
+                                "照片里没找到车架号：让整串字母数字落在画面中间、尽量正对玻璃再拍",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            }
         )
 
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -283,7 +319,7 @@ fun ScanScreen(onChanged: () -> Unit) {
             )
             Spacer(Modifier.weight(1f))
             Row(
-                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CircleAction(
@@ -294,9 +330,25 @@ fun ScanScreen(onChanged: () -> Unit) {
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 }
+                ShutterButton(enabled = !ocrBusy) {
+                    ocrBusy = true
+                    ocrRequested = true
+                    captureTick += 1
+                }
                 TorchButton(torch) { torch = !torch }
             }
             Spacer(Modifier.height(28.dp))
+        }
+
+        if (ocrBusy) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.35f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("正在识别车架号…", color = Color.White, fontSize = 14.sp)
+            }
         }
 
         val current = pending
@@ -370,11 +422,20 @@ private fun scanAlbum(context: Context, uris: List<android.net.Uri>): Pair<Int, 
             .addOnFailureListener { latch.countDown() }
         latch.await(3, TimeUnit.SECONDS)
 
-        val hit = found.firstOrNull { !it.rawValue.isNullOrEmpty() } ?: return@forEach
-        val rawText = BarcodeAnalyzer.contentOf(hit)
+        val hit = found.firstOrNull { !it.rawValue.isNullOrEmpty() }
+        val rawText: String
+        val formatName: String
+        if (hit != null) {
+            rawText = BarcodeAnalyzer.contentOf(hit)
+            formatName = BarcodeAnalyzer.formatName(hit.format)
+        } else {
+            // 没有条码就看是不是车架号铭牌照片
+            rawText = VinOcr.recognize(bitmap) ?: return@forEach
+            formatName = "拍照识别"
+        }
         val normalized = VinUtil.vinFrom(rawText) ?: rawText
         if (normalized.isBlank() || Store.hasAny(normalized)) return@forEach
-        Store.add(normalized, "相册", BarcodeAnalyzer.formatName(hit.format), null)
+        Store.add(normalized, "相册", formatName, null)
         last = normalized
         added++
     }
@@ -467,6 +528,28 @@ private fun PhotoPreviewDialog(
             TextButton(onClick = onDismiss) { Text("关闭") }
         }
     )
+}
+
+@Composable
+private fun ShutterButton(enabled: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .size(72.dp)
+                .background(Color.White.copy(alpha = if (enabled) 1f else 0.5f), RoundedCornerShape(36.dp))
+                .border(3.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(36.dp))
+                .clickable(enabled = enabled) { onClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Filled.PhotoCamera,
+                contentDescription = "拍照识别车架号",
+                tint = Color(0xFF0F766E),
+                modifier = Modifier.size(30.dp)
+            )
+        }
+        Text("拍照", color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+    }
 }
 
 @Composable

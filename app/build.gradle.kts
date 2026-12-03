@@ -11,8 +11,8 @@ android {
         applicationId = "com.shidongliang.vinledger"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.3.0"
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -64,4 +64,7 @@ dependencies {
     implementation("androidx.camera:camera-view:1.3.4")
 
     implementation("com.google.mlkit:barcode-scanning:17.2.0")
+    // 车架号铭牌 / 玻璃钢印的文字识别
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.android.gms:play-services-tasks:18.1.0")
 }
