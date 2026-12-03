@@ -1072,7 +1072,7 @@ fun SettingsScreen(tick: Int, onChanged: () -> Unit) {
 
         Divider(color = Color(0xFF2A2A2A))
         SectionTitle("关于")
-        Text("车架号台账 1.1.0", fontSize = 13.sp)
+        Text("车架号台账 1.3.1", fontSize = 13.sp)
         Text("Kotlin · Jetpack Compose · CameraX · ML Kit", fontSize = 11.sp, color = Color.Gray)
         Spacer(Modifier.height(12.dp))
     }
